@@ -12,6 +12,24 @@ describe('runWithFallback', () => {
     assert.equal(result.provider, 'openai')
     assert.equal(result.fallback, true)
     assert.equal(result.value.text, 'Recovered')
+    assert.deepEqual(result.failures, [{ provider: 'google', category: 'rate_limit' }])
+  })
+
+  it('falls back after an authentication or quota error instead of trusting retryable', async () => {
+    const attempted = []
+    const result = await runWithFallback({ candidates: ['google', 'groq', 'openrouter'], generate: async (id) => {
+      attempted.push(id)
+      if (id !== 'openrouter') {
+        const error = new Error('provider failed')
+        error.category = id === 'google' ? 'quota_exhausted' : 'authentication'
+        error.retryable = false
+        throw error
+      }
+      return { text: 'Healthy provider response' }
+    } })
+    assert.deepEqual(attempted, ['google', 'groq', 'openrouter'])
+    assert.equal(result.provider, 'openrouter')
+    assert.equal(result.fallback, true)
   })
 
   it('reports failure and never fabricates a response if all providers fail', async () => {
@@ -20,10 +38,10 @@ describe('runWithFallback', () => {
     assert.deepEqual(result.failures.map((item) => item.category), ['unavailable', 'unavailable'])
   })
 
-  it('does not retry a non-retryable request error', async () => {
-    let attempts = 0
-    const result = await runWithFallback({ candidates: ['google', 'groq'], generate: async () => { attempts += 1; const error = new Error('bad request'); error.retryable = false; error.category = 'request'; throw error } })
-    assert.equal(result.ok, false)
-    assert.equal(attempts, 1)
+  it('returns a primary response without marking it as fallback', async () => {
+    const result = await runWithFallback({ candidates: ['google', 'openai'], generate: async () => ({ text: 'Primary response' }) })
+    assert.equal(result.provider, 'google')
+    assert.equal(result.fallback, false)
+    assert.deepEqual(result.failures, [])
   })
 })
